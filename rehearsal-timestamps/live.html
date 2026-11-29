@@ -713,7 +713,8 @@
   });
 
   $("reset").addEventListener("click", function () {
-    if (state.entries.length && !confirm("Start a new rehearsal? This deletes the " + state.entries.length + " marks and the list of pieces on this page. Copy them first if you need them.")) return;
+    var n = state.entries.length;
+    if (n && !confirm("Start a new rehearsal?\n\nThe " + (n === 1 ? "timestamp" : n + " timestamps") + " from this rehearsal will disappear, along with the list of pieces. This can't be undone.\n\nCopy or share them first if you need them.")) return;
     state.entries = []; state.pieces = []; state.skipStart = false; openT = null; save(); renderAll();
   });
 
