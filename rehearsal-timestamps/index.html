@@ -37,6 +37,7 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     background: var(--bg); color: var(--fg);
     font-family: var(--font-body); font-size: 19px; line-height: 1.5;
@@ -63,6 +64,15 @@
     font: inherit; color: var(--fg); background: var(--bg);
     border: 2px solid var(--line); border-radius: 10px; padding: 12px 14px; width: 100%;
   }
+  .lineup { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 2px dashed var(--line); border-radius: 10px; }
+  .lineup-title { font-weight: 700; }
+  .lineup-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  select {
+    font: inherit; font-family: var(--font-mono); font-size: 0.95rem; color: var(--fg); background: var(--bg);
+    border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; max-width: 100%;
+  }
+  input#anchorAt { width: 7.5em; font-family: var(--font-mono); font-variant-numeric: tabular-nums; padding: 10px 12px; }
+  .small { padding: 8px 14px; font-size: 0.95rem; }
   input#start { font-size: 1.6rem; max-width: 220px; font-variant-numeric: tabular-nums; }
   input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.7; }
   textarea { min-height: 220px; resize: vertical; font-family: var(--font-mono); font-size: 1rem; }
@@ -107,7 +117,7 @@
   <section class="step">
     <span class="step-label">Step 1</span>
     <h2><label for="start">What time did the recording start?</label></h2>
-    <p class="hint">Use the time on the clock when the video began, for example <code>19:04</code> or <code>7:04</code>.</p>
+    <p class="hint">Use the time on the clock when the video began, for example <code>19:04</code> or <code>7:04</code>. Don't know it? Skip this and line up one line with the video in step 3.</p>
     <input id="start" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="19:04">
   </section>
 
@@ -121,6 +131,18 @@
   <section class="step">
     <span class="step-label">Step 3</span>
     <h2>Copy the YouTube times</h2>
+    <div class="lineup" id="lineup" hidden>
+      <label class="lineup-title" for="anchorLine">Line up with the video</label>
+      <p class="hint">Times a bit off, or no start time? Pick a line you can find in the video and type where it really is. Every other line moves by the same amount.</p>
+      <select id="anchorLine"></select>
+      <div class="lineup-row">
+        <label for="anchorAt">is at</label>
+        <input id="anchorAt" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="6:22">
+        <span>in the video</span>
+        <button class="secondary small" id="anchorClear" type="button" hidden>Clear</button>
+      </div>
+      <p class="hint" id="anchorHint"></p>
+    </div>
     <pre class="result" id="result" aria-live="polite"></pre>
     <div class="notes" id="warnings"></div>
     <div class="buttons">
@@ -138,6 +160,7 @@
       <li><code>21:</code> on its own means 21:00.</li>
       <li>Lines that don't start with a time are copied over unchanged.</li>
       <li>Rehearsals that run past midnight are handled.</li>
+      <li>In <strong>Line up with the video</strong>, type video times like <code>6:22</code> or <code>1:06:22</code>.</li>
     </ul>
   </details>
 </div>
@@ -155,7 +178,13 @@
   var resultEl = document.getElementById("result");
   var warnEl = document.getElementById("warnings");
   var statusEl = document.getElementById("status");
+  var anchorLineEl = document.getElementById("anchorLine");
+  var anchorAtEl = document.getElementById("anchorAt");
+  var anchorHintEl = document.getElementById("anchorHint");
+  var anchorClearEl = document.getElementById("anchorClear");
+  var lineupEl = document.getElementById("lineup");
   var flashTimer = null;
+  var anchorIdx = 0, optionsKey = null;
 
   // Leading bullets, then H(:|.)M(:|.)S with optional am/pm, then the rest.
   // A separator after the hour (or am/pm) is required so lines like "3 songs" are left alone.
@@ -185,6 +214,15 @@
     return sign + (h ? pad(h) + ":" : "") + pad(m) + ":" + pad(s);
   }
 
+  // A time in the video: m:ss or h:mm:ss (dots work too).
+  function parseVideo(text) {
+    var m = /^\s*(?:(\d{1,2})[:.])?(\d{1,3})[:.](\d{1,2})\s*$/.exec(text);
+    if (!m) return null;
+    var h = m[1] ? parseInt(m[1], 10) : 0, mi = parseInt(m[2], 10), s = parseInt(m[3], 10);
+    if (s > 59 || (m[1] && mi > 59)) return null;
+    return h * 3600 + mi * 60 + s;
+  }
+
   var HALF_DAY = 12 * 3600;
   // Works whether people write 7:04 or 19:04, and across midnight:
   // a time is placed within 12 hours after the start. Anything that would land
@@ -201,28 +239,74 @@
     warnEl.innerHTML = "";
     statusEl.textContent = "";
     var warnings = [];
-    try { localStorage.setItem("rt-start", startEl.value); localStorage.setItem("rt-notes", notesEl.value); } catch (e) {}
+    try {
+      localStorage.setItem("rt-start", startEl.value); localStorage.setItem("rt-notes", notesEl.value);
+      localStorage.setItem("rt-anchor-idx", String(anchorIdx)); localStorage.setItem("rt-anchor-at", anchorAtEl.value);
+    } catch (e) {}
 
-    var base = startText ? parse(startText) : null;
-    if (!startText || !notesText.trim()) {
-      resultEl.textContent = !startText ? "Fill in the start time in step 1." : "Paste your notes in step 2.";
+    // Every non-empty line, with its parsed clock time if it has one.
+    var items = [];
+    notesText.split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (line) items.push({ line: line, p: parse(line) });
+    });
+    var timed = items.filter(function (it) { return it.p; });
+
+    // The line-up picker lists the timed lines; rebuild it only when they change.
+    lineupEl.hidden = !timed.length;
+    var key = timed.map(function (it) { return it.line; }).join("\n");
+    if (key !== optionsKey) {
+      optionsKey = key;
+      anchorLineEl.innerHTML = "";
+      timed.forEach(function (it, i) {
+        var o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = it.line.length > 60 ? it.line.slice(0, 57) + "…" : it.line;
+        anchorLineEl.appendChild(o);
+      });
+    }
+    if (anchorIdx >= timed.length) anchorIdx = 0;
+    if (timed.length) anchorLineEl.value = String(anchorIdx);
+
+    var anchorText = anchorAtEl.value.trim();
+    var anchorSec = anchorText ? parseVideo(anchorText) : null;
+    anchorClearEl.hidden = !anchorText;
+    var startBase = startText ? parse(startText) : null;
+
+    // Lining up with the video wins over the start time: base = that line's clock time minus its video time.
+    var base = null, lined = false;
+    if (anchorSec !== null && timed[anchorIdx]) { base = timed[anchorIdx].p.seconds - anchorSec; lined = true; }
+    else if (startBase) base = startBase.seconds;
+
+    anchorHintEl.textContent = "";
+    if (anchorText && anchorSec === null) anchorHintEl.textContent = "That doesn't look like a video time. Try something like 6:22 or 1:06:22.";
+    else if (lined && startText) anchorHintEl.textContent = "Lined up with the video, so the start time in step 1 isn't used.";
+    else if (!lined && base !== null && timed[anchorIdx]) {
+      var now = fmt(relative(timed[anchorIdx].p.seconds, base));
+      anchorHintEl.textContent = "Right now this line comes out at " + now + ".";
+      anchorAtEl.placeholder = now;
+    }
+    if (base === null || lined) anchorAtEl.placeholder = "6:22";
+
+    if (!notesText.trim()) {
+      resultEl.textContent = "Paste your notes in step 2.";
       resultEl.classList.add("empty");
       return;
     }
-    if (!base) {
-      resultEl.textContent = "The start time in step 1 doesn't look like a time. Try something like 19:04.";
+    if (base === null) {
+      resultEl.textContent = startText && !startBase
+        ? "The start time in step 1 doesn't look like a time. Try something like 19:04."
+        : "Fill in the start time in step 1, or line up one line with the video below.";
       resultEl.classList.add("empty");
       return;
     }
 
     var out = [];
-    notesText.split(/\r?\n/).forEach(function (line) {
-      if (!line.trim()) return;
-      var p = parse(line.trim());
-      if (!p) { out.push(line.trim()); return; }
-      var d = relative(p.seconds, base.seconds);
-      if (d < 0) warnings.push("“" + line.trim() + "” is before the recording started, so it shows a minus sign. Check the start time in step 1.");
-      out.push((fmt(d) + " " + p.rest).trim());
+    items.forEach(function (it) {
+      if (!it.p) { out.push(it.line); return; }
+      var d = relative(it.p.seconds, base);
+      if (d < 0) warnings.push("“" + it.line + "” is before the start of the video, so it shows a minus sign. Check " + (lined ? "the line-up time." : "the start time in step 1."));
+      out.push((fmt(d) + " " + it.p.rest).trim());
     });
 
     resultEl.classList.remove("empty");
@@ -263,33 +347,40 @@
   });
 
   document.getElementById("clear").addEventListener("click", function () {
-    startEl.value = ""; notesEl.value = "";
-    try { localStorage.removeItem("rt-start"); localStorage.removeItem("rt-notes"); } catch (e) {}
+    startEl.value = ""; notesEl.value = ""; anchorAtEl.value = ""; anchorIdx = 0;
+    try { ["rt-start", "rt-notes", "rt-anchor-idx", "rt-anchor-at"].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
     render();
     startEl.focus();
   });
 
   startEl.addEventListener("input", render);
   notesEl.addEventListener("input", render);
+  anchorLineEl.addEventListener("change", function () { anchorIdx = parseInt(anchorLineEl.value, 10) || 0; render(); });
+  anchorAtEl.addEventListener("input", render);
+  anchorClearEl.addEventListener("click", function () { anchorAtEl.value = ""; render(); anchorAtEl.focus(); });
 
   var savedStart = null, savedNotes = null;
   try { savedStart = localStorage.getItem("rt-start"); savedNotes = localStorage.getItem("rt-notes"); } catch (e) {}
   notesEl.placeholder = EXAMPLE_NOTES;
   if (savedStart) startEl.value = savedStart;
   if (savedNotes) notesEl.value = savedNotes;
+  try {
+    anchorIdx = parseInt(localStorage.getItem("rt-anchor-idx"), 10) || 0;
+    anchorAtEl.value = localStorage.getItem("rt-anchor-at") || "";
+  } catch (e) {}
 
   // A shared link from the live log carries the notes after "#notes=" (never sent to the server).
-  // It replaces any saved notes and clears the old start time, then the "#" part is removed
+  // It replaces any saved notes and clears the old start time and line-up, then the "#" part is removed
   // so refreshing doesn't overwrite edits.
   var m = /^#notes=(.*)$/.exec(location.hash);
   var fromLink = false;
   if (m) {
-    try { notesEl.value = decodeURIComponent(m[1]); startEl.value = ""; fromLink = true; } catch (e) {}
+    try { notesEl.value = decodeURIComponent(m[1]); startEl.value = ""; anchorAtEl.value = ""; anchorIdx = 0; fromLink = true; } catch (e) {}
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   }
   render();
   if (fromLink) {
-    statusEl.textContent = "Notes filled in from the shared link. Now type when the recording started.";
+    statusEl.textContent = "Notes filled in from the shared link. Type when the recording started, or line up one line with the video in step 3.";
     startEl.focus();
   }
 })();
