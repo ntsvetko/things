@@ -277,7 +277,21 @@
   notesEl.placeholder = EXAMPLE_NOTES;
   if (savedStart) startEl.value = savedStart;
   if (savedNotes) notesEl.value = savedNotes;
+
+  // A shared link from the live log carries the notes after "#notes=" (never sent to the server).
+  // It replaces any saved notes and clears the old start time, then the "#" part is removed
+  // so refreshing doesn't overwrite edits.
+  var m = /^#notes=(.*)$/.exec(location.hash);
+  var fromLink = false;
+  if (m) {
+    try { notesEl.value = decodeURIComponent(m[1]); startEl.value = ""; fromLink = true; } catch (e) {}
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  }
   render();
+  if (fromLink) {
+    statusEl.textContent = "Notes filled in from the shared link. Now type when the recording started.";
+    startEl.focus();
+  }
 })();
 </script>
 </body>
