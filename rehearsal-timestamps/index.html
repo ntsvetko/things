@@ -158,7 +158,8 @@
       <li>Times like <code>19:05</code>, <code>7:05</code>, <code>7:05pm</code>, <code>19.05</code> or <code>19:05:30</code> all work.</li>
       <li>Extra punctuation is fine: <code>19:05: Warm-ups</code> and <code>19:05 - Warm-ups</code> give the same result.</li>
       <li><code>21:</code> on its own means 21:00.</li>
-      <li>Lines that don't start with a time are copied over unchanged.</li>
+      <li>Lines that don't start with a time are copied over as they are (apart from times in brackets).</li>
+      <li>Clock times in brackets, like <code>altos (19:06:27)</code>, are changed too, so grouped lists from the live log come out right.</li>
       <li>Rehearsals that run past midnight are handled.</li>
       <li>In <strong>Line up with the video</strong>, type video times like <code>6:22</code> or <code>1:06:22</code>.</li>
     </ul>
@@ -221,6 +222,16 @@
     var h = m[1] ? parseInt(m[1], 10) : 0, mi = parseInt(m[2], 10), s = parseInt(m[3], 10);
     if (s > 59 || (m[1] && mi > 59)) return null;
     return h * 3600 + mi * 60 + s;
+  }
+
+  // Clock times in brackets, like "altos (19:06:27)", move with everything else.
+  // Colons only and nothing else inside the brackets, so "(2.50)" or "(softer)" are left alone.
+  var BRACKET_RE = /\((\d{1,2}:\d{2}(?::\d{2})?)\)/g;
+  function shiftBrackets(text, base) {
+    return text.replace(BRACKET_RE, function (all, t) {
+      var p = parse(t);
+      return p ? "(" + fmt(relative(p.seconds, base)) + ")" : all;
+    });
   }
 
   var HALF_DAY = 12 * 3600;
@@ -303,10 +314,10 @@
 
     var out = [];
     items.forEach(function (it) {
-      if (!it.p) { out.push(it.line); return; }
+      if (!it.p) { out.push(shiftBrackets(it.line, base)); return; }
       var d = relative(it.p.seconds, base);
       if (d < 0) warnings.push("“" + it.line + "” is before the start of the video, so it shows a minus sign. Check " + (lined ? "the line-up time." : "the start time in step 1."));
-      out.push((fmt(d) + " " + it.p.rest).trim());
+      out.push((fmt(d) + " " + shiftBrackets(it.p.rest, base)).trim());
     });
 
     resultEl.classList.remove("empty");

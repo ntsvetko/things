@@ -8,7 +8,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Literata:opsz,wght@7..72,600&display=swap">
 <style>
   /* Live log: optional warm-up start mark (or Skip), piece + bar + who fields per mark, one mark open at a time.
-     Copy gives times from the warm-up start; Share sends clock times plus a link that prefills the converter. */
+     Copy gives times from the warm-up start; Share sends clock times plus a link that prefills the converter.
+     Output can be every mark, or grouped by section (same bars) with optional per-part times in brackets. */
   :root {
     --bg: #f3f6f7; --card: #ffffff; --fg: #1b2a30; --muted: #4f6168; --line: #c9d5d9;
     --accent: #1d5c69; --accent-fg: #ffffff; --mark: #2e7d5b; --mark-fg: #ffffff;
@@ -91,6 +92,8 @@
   .entry { background: var(--card); border: 2px solid var(--line); border-radius: 12px; }
   .entry.start { border-color: var(--start); background: var(--start-bg); }
   .entry.open { border-color: var(--mark); }
+  /* A mark folded into the section below it (same bars, or a smaller passage inside them). */
+  .entry.joined { margin-left: 24px; border-left: 6px solid var(--accent); }
   .entry time { font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; font-size: 1.05rem; }
   .entry.start time { color: var(--start); }
 
@@ -106,7 +109,10 @@
   /* Open mark: the editor. */
   .editor { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   .ed-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .ed-head .del { padding: 8px 12px; border-color: var(--line); color: var(--muted); font-size: 0.9rem; }
+  .ed-head { flex-wrap: wrap; }
+  .ed-btns { display: flex; gap: 8px; margin-left: auto; }
+  .ed-head .del, .ed-head .split { padding: 8px 12px; border-color: var(--line); color: var(--muted); font-size: 0.9rem; }
+  .ed-head .split[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   .seg { display: flex; border: 2px solid var(--accent); border-radius: 10px; overflow: hidden; }
   .seg button {
     flex: 1; border: 0; border-radius: 0; padding: 8px 10px; font-size: 0.95rem; min-height: 44px;
@@ -215,6 +221,15 @@
       </div>
       <p class="hint">We usually press the button a few seconds after something starts, so each time is moved a little earlier. The warm-ups line stays at 00:00.</p>
     </div>
+    <div class="field" role="group" aria-labelledby="styleLabel">
+      <span class="field-label" id="styleLabel">How detailed:</span>
+      <div class="seg" id="styleSeg">
+        <button type="button" data-style="all">Every mark</button>
+        <button type="button" data-style="grouped">Grouped</button>
+        <button type="button" data-style="times">Grouped + times</button>
+      </div>
+      <p class="hint" id="styleHint"></p>
+    </div>
     <pre class="result" id="result"></pre>
     <div id="warnings"></div>
     <div class="buttons">
@@ -235,7 +250,9 @@
       <li>For a mark that isn't about a passage (a break, an announcement), tap <strong>Just a note</strong>. Only your note is copied.</li>
       <li>Tap <strong>Tutti</strong> when everyone sings together. Otherwise tap <strong>S</strong>, <strong>A</strong>, <strong>T</strong> or <strong>B</strong> for the parts involved, together or in turn. All four tapped separately comes out as “all parts”.</li>
       <li><strong>Same bars</strong> copies the bars from the mark before, for when a passage is run again.</li>
-      <li>Only the newest mark is open. Tap any older line to change it.</li>
+      <li>Marks are listed in order, newest at the bottom. Only the newest mark is open. Tap any older line to change it.</li>
+      <li>A mark on the same bars as the section before it (give or take two bars), or on a smaller passage inside the bars just before, joins that section and shows indented. When copying you can choose <strong>Every mark</strong>, <strong>Grouped</strong> (one time per section, parts listed with →) or <strong>Grouped + times</strong> (each part's own time in brackets).</li>
+      <li>Grouped in the wrong place? Open the mark and tap <strong>New section</strong> to start a fresh line there.</li>
       <li>Starting late, or not filming warm-ups? Tap <strong>Skip</strong> to hide the warm-ups button. It comes back with <strong>New rehearsal</strong>.</li>
       <li>Forgot to press the warm-ups button? Type the start time in the box at the end.</li>
       <li><strong>Share…</strong> sends the list by email (or Messages, WhatsApp…) with the clock times, plus a link that opens the converter with the list already filled in, for whoever edits the video.</li>
@@ -264,6 +281,13 @@
   var state = { entries: [], pieces: [], skipStart: false };
   var storageOk = true;
   var offset = 3;
+  var STYLE_KEY = "rehearsal-log-style-v1";
+  var style = "times"; // "all" | "grouped" | "times"
+  var STYLE_HINTS = {
+    all: "One line for every mark. Handy for going back to practise your own part.",
+    grouped: "Marks on the same bars share one time, with the parts listed in order.",
+    times: "Like Grouped, with each part's own time in brackets. YouTube usually makes those tappable."
+  };
   var openT = null; // the t of the mark whose editor is open (t is unique enough as an id)
   var savedT = null, savedTimer;
 
@@ -324,6 +348,53 @@
     if (e.free) return (e.note || "").trim();
     return [e.piece || "", bars(e), voices(e), (e.note || "").trim()].filter(Boolean).join(" ");
   }
+  // ---- grouping ----
+  // Bars as numbers [low, high], or null if none typed.
+  function barNums(e) {
+    if (e.kind === "start" || e.free) return null;
+    var f = parseInt(e.from, 10), t = parseInt(e.to, 10);
+    if (isNaN(f) && isNaN(t)) return null;
+    if (isNaN(f)) f = t; if (isNaN(t)) t = f;
+    return [Math.min(f, t), Math.max(f, t)];
+  }
+  function barStr(b) { return b[0] === b[1] ? "m" + b[0] : "m" + b[0] + "-m" + b[1]; }
+  var NEAR = 2; // bars of drift still counted as "the same bars"
+  // A mark joins the section above it when it's the same piece and its bars are
+  // within NEAR bars of the section's first bars, or inside the bars of the mark just before.
+  // Widening out (a run-through) starts a new section; so do notes, the warm-ups line and "New section".
+  function grouping() {
+    var groups = [], info = {};
+    sorted().forEach(function (e) {
+      var g = groups[groups.length - 1], b = barNums(e), can = false;
+      if (g && g.anchor && b && e.piece === g.items[0].piece) {
+        var a = g.anchor, p = g.last;
+        can = (Math.abs(b[0] - a[0]) <= NEAR && Math.abs(b[1] - a[1]) <= NEAR) || (p[0] <= b[0] && b[1] <= p[1]);
+      }
+      info[e.t] = { canJoin: can, joined: can && !e.split };
+      if (can && !e.split) { g.items.push(e); g.last = b; }
+      else groups.push({ items: [e], anchor: b, last: b });
+    });
+    return { groups: groups, info: info };
+  }
+  // Output lines in the chosen style; timeOf(e) gives the time text for a mark.
+  function buildLines(timeOf) {
+    var all = sorted();
+    var line = function (e) { return timeOf(e) + " " + (label(e) || "Mark " + (all.indexOf(e) + 1)); };
+    if (style === "all") return all.map(line);
+    return grouping().groups.map(function (g) {
+      var f = g.items[0];
+      if (g.items.length === 1) return line(f);
+      var u = [Infinity, -Infinity];
+      g.items.forEach(function (e) { var b = barNums(e); u[0] = Math.min(u[0], b[0]); u[1] = Math.max(u[1], b[1]); });
+      var parts = g.items.map(function (e) {
+        var b = barNums(e);
+        var s = [b[0] === u[0] && b[1] === u[1] ? "" : barStr(b), voices(e), (e.note || "").trim()].filter(Boolean).join(" ") || "again";
+        return style === "times" ? s + " (" + timeOf(e) + ")" : s;
+      });
+      return timeOf(f) + " " + [f.piece || "", barStr(u)].filter(Boolean).join(" ") + ": " + parts.join(" → ");
+    });
+  }
+
   function addPiece(name) {
     state.pieces = state.pieces.filter(function (p) { return p !== name; });
     state.pieces.unshift(name); // most recent first
@@ -339,13 +410,14 @@
 
     if (!state.entries.length) {
       var p = document.createElement("li");
-      p.className = "empty"; p.textContent = "No marks yet. Your newest mark will always appear here, at the top.";
+      p.className = "empty"; p.textContent = "No marks yet. Each new mark is added here, at the bottom of the list.";
       listEl.appendChild(p);
       return;
     }
-    sorted().reverse().forEach(function (e) {
+    var info = grouping().info;
+    sorted().forEach(function (e) {
       var li = document.createElement("li");
-      li.className = "entry" + (e.kind === "start" ? " start" : "") + (e.t === openT ? " open" : "");
+      li.className = "entry" + (e.kind === "start" ? " start" : "") + (e.t === openT ? " open" : "") + (info[e.t].joined ? " joined" : "");
       if (e.t === openT) li.appendChild(editor(e, focusSel));
       else li.appendChild(summary(e));
       listEl.appendChild(li);
@@ -371,7 +443,13 @@
 
   function editor(e, focusSel) {
     var box = document.createElement("div"); box.className = "editor";
-    var changed = function () { save(); renderResult(); };
+    var splitBtn = null;
+    var refreshSplit = function () {
+      if (!splitBtn) return;
+      splitBtn.hidden = !grouping().info[e.t].canJoin;
+      splitBtn.setAttribute("aria-pressed", String(!!e.split));
+    };
+    var changed = function () { save(); renderResult(); refreshSplit(); };
 
     var head = document.createElement("div"); head.className = "ed-head";
     var t = document.createElement("time");
@@ -384,8 +462,18 @@
       state.entries = state.entries.filter(function (x) { return x !== e; });
       openT = null; save(); renderAll();
     });
-    head.appendChild(t); head.appendChild(del);
+    var btns = document.createElement("div"); btns.className = "ed-btns";
+    if (e.kind !== "start") {
+      splitBtn = document.createElement("button");
+      splitBtn.type = "button"; splitBtn.className = "split"; splitBtn.textContent = "New section";
+      splitBtn.setAttribute("aria-label", "Start a new section here instead of joining the one before");
+      splitBtn.addEventListener("click", function () { e.split = !e.split; changed(); });
+      btns.appendChild(splitBtn);
+    }
+    btns.appendChild(del);
+    head.appendChild(t); head.appendChild(btns);
     box.appendChild(head);
+    refreshSplit();
 
     var first = null, pr, br, wr, segBars, segNote;
     if (e.kind !== "start") {
@@ -538,8 +626,12 @@
     requestAnimationFrame(function () {
       grow();
       if (focusSel) {
-        if (focusSel === "top") window.scrollTo(0, 0);
-        first.focus({ preventScroll: focusSel === "top" });
+        // A new mark lands at the bottom: bring its editor up to just under the sticky header.
+        if (focusSel === "new") {
+          var y = box.getBoundingClientRect().top + window.scrollY - document.querySelector(".top").offsetHeight - 12;
+          window.scrollTo(0, Math.max(0, y));
+        }
+        first.focus({ preventScroll: focusSel === "new" });
       }
     });
     return box;
@@ -563,18 +655,14 @@
       lines.push("Your list will appear here.");
     } else if (!st) {
       warnings.push("No warm-ups start, so these are clock times. Use Share… to send them to whoever edits the video, or set the start time above.");
-      entries.forEach(function (e, i) { lines.push(clockStr(e.t - offset * 1000) + " " + (label(e) || "Mark " + (i + 1))); });
+      lines = buildLines(function (e) { return clockStr(e.t - offset * 1000); });
     } else {
-      var before = 0;
-      entries.forEach(function (e, i) {
-        var d;
-        if (e === st) d = 0;
-        else {
-          d = Math.round((e.t - st.t) / 1000);
-          if (d < 0) before++;
-          else d = Math.max(0, d - offset);
-        }
-        lines.push(relStr(d) + " " + (label(e) || "Mark " + (i + 1)));
+      var since = function (e) { return Math.round((e.t - st.t) / 1000); };
+      var before = entries.filter(function (e) { return e !== st && since(e) < 0; }).length;
+      lines = buildLines(function (e) {
+        if (e === st) return relStr(0);
+        var d = since(e);
+        return relStr(d < 0 ? d : Math.max(0, d - offset));
       });
       if (before) warnings.push(before === 1
         ? "One mark is before the warm-ups start, so it shows a minus sign."
@@ -591,10 +679,7 @@
   // ---- share ----
   // Clock-time lines, the format the converter reads. Marks get the same "earlier by" offset as the copy.
   function clockLines() {
-    return sorted().map(function (e, i) {
-      var t = e.kind === "start" ? e.t : e.t - offset * 1000;
-      return clockStr(t) + " " + (label(e) || "Mark " + (i + 1));
-    }).join("\n");
+    return buildLines(function (e) { return clockStr(e.kind === "start" ? e.t : e.t - offset * 1000); }).join("\n");
   }
   // The notes ride in the link after "#", which browsers never send to the server.
   function converterLink(lines) {
@@ -610,7 +695,7 @@
     state.entries.push({ t: t, kind: "mark", piece: last ? last.piece || "" : "", from: "", to: "", note: "" });
     openT = t;
     save();
-    renderAll("top");
+    renderAll("new");
     markBtn.classList.remove("flash"); void markBtn.offsetWidth; markBtn.classList.add("flash");
     if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }
   }
@@ -736,6 +821,21 @@
   $("offPlus").addEventListener("click", function () { setOffset(offset + 1); });
   $("offVal").textContent = offset;
 
+  try { var sv = localStorage.getItem(STYLE_KEY); if (STYLE_HINTS[sv]) style = sv; } catch (e) {}
+  var styleBtns = Array.prototype.slice.call(document.querySelectorAll("#styleSeg button"));
+  function showStyle() {
+    styleBtns.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-style") === style)); });
+    $("styleHint").textContent = STYLE_HINTS[style];
+  }
+  styleBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      style = b.getAttribute("data-style");
+      try { localStorage.setItem(STYLE_KEY, style); } catch (e) {}
+      showStyle(); renderResult();
+    });
+  });
+  showStyle();
+
   load();
   // Reopen the newest mark if it still has nothing in it (e.g. the page was refreshed mid-typing).
   var newest = sorted().pop();
@@ -743,6 +843,8 @@
   tick(); setInterval(tick, 250);
   keepAwake();
   renderAll();
+  // Coming back mid-rehearsal: show the latest marks, not the start of the list.
+  if (state.entries.length > 3 && listEl.lastElementChild) listEl.lastElementChild.scrollIntoView({ block: "end" });
 })();
 </script>
 </body>
