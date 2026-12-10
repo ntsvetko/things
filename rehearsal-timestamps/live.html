@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Literata:opsz,wght@7..72,600&display=swap">
 <style>
-  /* Live log: optional warm-up start mark (or Skip), piece + bar + who fields per mark, one mark open at a time.
+  /* Live log: optional warm-up start mark (or Skip), piece + bars/page + who fields per mark, one mark open at a time.
      Copy gives times from the warm-up start; Share sends clock times plus a link that prefills the converter.
      Output can be every mark, or grouped by section (same bars) with optional per-part times in brackets. */
   :root {
@@ -175,6 +175,22 @@
   .status { min-height: 1.5em; margin: 0; font-weight: 700; color: var(--ok); }
   .note { background: var(--warn-bg); color: var(--warn-fg); border-radius: 10px; padding: 10px 14px; margin: 0; font-size: 0.95rem; }
   a { color: var(--accent); }
+  /* Bars or page numbers, per mark. */
+  .unit { border-width: 2px; flex: none; }
+  .unit button { padding: 6px 10px; min-height: 40px; font-size: 0.9rem; }
+  /* New piece dialog (replaces prompt() so autocorrect can be turned off). */
+  dialog#pieceDlg {
+    border: 2px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg);
+    padding: 18px; width: min(92vw, 420px);
+  }
+  dialog#pieceDlg::backdrop { background: rgba(0, 0, 0, 0.45); }
+  dialog#pieceDlg form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+  dialog#pieceDlg label { font-weight: 700; }
+  dialog#pieceDlg input {
+    font: inherit; color: var(--fg); background: var(--bg);
+    border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  dialog#pieceDlg .buttons button { flex: 1; }
   .help { color: var(--fg); font-size: 0.95rem; background: var(--card); border: 2px solid var(--line); border-radius: 14px; padding: 14px 18px; }
   .help summary { cursor: pointer; font-weight: 700; color: var(--accent); font-size: 1.05rem; }
   .help p { margin: 10px 0 0; }
@@ -247,9 +263,10 @@
     <ul>
       <li>Press <strong>Warm-ups are starting</strong> when the recording starts. Copied times count from that moment, so they're ready for YouTube without the converter.</li>
       <li>Each new mark uses the same piece as the mark before it. Change it if the piece changed.</li>
-      <li>For a mark that isn't about a passage (a break, an announcement), tap <strong>Just a note</strong>. Only your note is copied.</li>
+      <li>For a mark that isn't about a passage (a break, an announcement), tap <strong>Just a note</strong>. Only your note is copied. The next mark starts as a note too; tap <strong>Piece &amp; bars</strong> to switch back.</li>
       <li>Tap <strong>Tutti</strong> when everyone sings together. Otherwise tap <strong>S</strong>, <strong>A</strong>, <strong>T</strong> or <strong>B</strong> for the parts involved, together or in turn. All four tapped separately comes out as “all parts”.</li>
-      <li><strong>Same bars</strong> copies the bars from the mark before, for when a passage is run again.</li>
+      <li>Your score uses page numbers instead of bars? Tap <strong>Page</strong> next to the numbers. They're copied as p12 or p12-p13, and new marks keep using pages until you tap <strong>Bars</strong> again.</li>
+      <li><strong>Same bars</strong> (or <strong>Same page</strong>) copies the numbers from the mark before, for when a passage is run again.</li>
       <li>Marks are listed in order, newest at the bottom. Only the newest mark is open. Tap any older line to change it.</li>
       <li>A mark on the same bars as the section before it (give or take two bars), or on a smaller passage inside the bars just before, joins that section and shows indented. When copying you can choose <strong>Every mark</strong>, <strong>Grouped</strong> (one time per section, parts listed with →) or <strong>Grouped + times</strong> (each part's own time in brackets).</li>
       <li>Grouped in the wrong place? Open the mark and tap <strong>New section</strong> to start a fresh line there.</li>
@@ -270,13 +287,24 @@
   </details>
 </div>
 
+<dialog id="pieceDlg" aria-labelledby="pieceDlgLabel">
+  <form method="dialog">
+    <label id="pieceDlgLabel" for="pieceName">Name of the piece:</label>
+    <input id="pieceName" type="text" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+    <div class="buttons">
+      <button type="submit" value="cancel" formnovalidate>Cancel</button>
+      <button type="submit" value="ok" class="primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 (function () {
   // Storage keys kept from the pilot, so lists started there carry over.
   var KEY = "rehearsal-log-pilot-v1";
   var OFFSET_KEY = "rehearsal-log-pilot-offset-v1";
   var NEW_PIECE = "__new__";
-  // entries: [{ t, kind: "start"|"mark", piece, from, to, note }]; pieces are cleared by "New rehearsal".
+  // entries: [{ t, kind: "start"|"mark", piece, from, to, unit, note }] (unit "p" = page numbers, else bars); pieces are cleared by "New rehearsal".
   // skipStart: the warm-ups button was dismissed for this rehearsal.
   var state = { entries: [], pieces: [], skipStart: false };
   var storageOk = true;
@@ -331,10 +359,11 @@
     list.forEach(function (x) { if (x.kind !== "start" && !x.free && x.t < e.t) best = x; });
     return best;
   }
+  function unitOf(e) { return e.unit === "p" ? "p" : "m"; }
   function bars(e) {
-    var f = (e.from || "").trim(), t = (e.to || "").trim();
-    if (f && t && f !== t) return "m" + f + "-m" + t;
-    return f ? "m" + f : t ? "m" + t : "";
+    var f = (e.from || "").trim(), t = (e.to || "").trim(), u = unitOf(e);
+    if (f && t && f !== t) return u + f + "-" + u + t;
+    return f ? u + f : t ? u + t : "";
   }
   var VOICES = ["S", "A", "T", "B"];
   function voices(e) {
@@ -357,8 +386,8 @@
     if (isNaN(f)) f = t; if (isNaN(t)) t = f;
     return [Math.min(f, t), Math.max(f, t)];
   }
-  function barStr(b) { return b[0] === b[1] ? "m" + b[0] : "m" + b[0] + "-m" + b[1]; }
-  var NEAR = 2; // bars of drift still counted as "the same bars"
+  function barStr(b, u) { u = u || "m"; return b[0] === b[1] ? u + b[0] : u + b[0] + "-" + u + b[1]; }
+  var NEAR = 2; // bars of drift still counted as "the same bars" (pages must match exactly)
   // A mark joins the section above it when it's the same piece and its bars are
   // within NEAR bars of the section's first bars, or inside the bars of the mark just before.
   // Widening out (a run-through) starts a new section; so do notes, the warm-ups line and "New section".
@@ -366,9 +395,9 @@
     var groups = [], info = {};
     sorted().forEach(function (e) {
       var g = groups[groups.length - 1], b = barNums(e), can = false;
-      if (g && g.anchor && b && e.piece === g.items[0].piece) {
-        var a = g.anchor, p = g.last;
-        can = (Math.abs(b[0] - a[0]) <= NEAR && Math.abs(b[1] - a[1]) <= NEAR) || (p[0] <= b[0] && b[1] <= p[1]);
+      if (g && g.anchor && b && e.piece === g.items[0].piece && unitOf(e) === unitOf(g.items[0])) {
+        var a = g.anchor, p = g.last, near = unitOf(e) === "p" ? 0 : NEAR;
+        can = (Math.abs(b[0] - a[0]) <= near && Math.abs(b[1] - a[1]) <= near) || (p[0] <= b[0] && b[1] <= p[1]);
       }
       info[e.t] = { canJoin: can, joined: can && !e.split };
       if (can && !e.split) { g.items.push(e); g.last = b; }
@@ -382,16 +411,16 @@
     var line = function (e) { return timeOf(e) + " " + (label(e) || "Mark " + (all.indexOf(e) + 1)); };
     if (style === "all") return all.map(line);
     return grouping().groups.map(function (g) {
-      var f = g.items[0];
+      var f = g.items[0], unit = unitOf(f);
       if (g.items.length === 1) return line(f);
       var u = [Infinity, -Infinity];
       g.items.forEach(function (e) { var b = barNums(e); u[0] = Math.min(u[0], b[0]); u[1] = Math.max(u[1], b[1]); });
       var parts = g.items.map(function (e) {
         var b = barNums(e);
-        var s = [b[0] === u[0] && b[1] === u[1] ? "" : barStr(b), voices(e), (e.note || "").trim()].filter(Boolean).join(" ") || "again";
+        var s = [b[0] === u[0] && b[1] === u[1] ? "" : barStr(b, unit), voices(e), (e.note || "").trim()].filter(Boolean).join(" ") || "again";
         return style === "times" ? s + " (" + timeOf(e) + ")" : s;
       });
-      return timeOf(f) + " " + [f.piece || "", barStr(u)].filter(Boolean).join(" ") + ": " + parts.join(" → ");
+      return timeOf(f) + " " + [f.piece || "", barStr(u, unit)].filter(Boolean).join(" ") + ": " + parts.join(" → ");
     });
   }
 
@@ -512,13 +541,14 @@
       fill();
       sel.addEventListener("change", function () {
         if (sel.value === NEW_PIECE) {
-          var name = (prompt("Name of the piece:") || "").trim();
-          if (name) { addPiece(name); e.piece = name; }
-          fill();
-        } else {
-          e.piece = sel.value;
-          if (e.piece) addPiece(e.piece);
+          askPiece(function (name) {
+            if (name) { addPiece(name); e.piece = name; }
+            fill(); changed();
+          });
+          return;
         }
+        e.piece = sel.value;
+        if (e.piece) addPiece(e.piece);
         changed();
       });
       pr.appendChild(pl); pr.appendChild(sel);
@@ -526,7 +556,21 @@
 
       // Bars
       br = document.createElement("div"); br.className = "row";
-      var bl = document.createElement("span"); bl.className = "lbl"; bl.textContent = "Bars";
+      var bl = document.createElement("div"); bl.className = "seg unit";
+      bl.setAttribute("role", "group"); bl.setAttribute("aria-label", "Bars or page numbers");
+      var unitBtns = [["m", "Bars"], ["p", "Page"]].map(function (o) {
+        var ub = document.createElement("button"); ub.type = "button"; ub.textContent = o[1];
+        ub.addEventListener("click", function () { setUnit(o[0]); changed(); fromIn.focus(); });
+        bl.appendChild(ub);
+        return [o[0], ub];
+      });
+      var setUnit = function (u) {
+        if (u === "p") e.unit = "p"; else delete e.unit;
+        unitBtns.forEach(function (x) { x[1].setAttribute("aria-pressed", String(x[0] === unitOf(e))); });
+        fromIn.placeholder = toIn.placeholder = unitOf(e);
+        fromIn.setAttribute("aria-label", unitOf(e) === "p" ? "From page" : "From bar");
+        toIn.setAttribute("aria-label", unitOf(e) === "p" ? "To page" : "To bar");
+      };
       var bw = document.createElement("div"); bw.className = "bars";
       var mk = function (key, aria) {
         var i = document.createElement("input");
@@ -540,13 +584,14 @@
       var fromIn = mk("from", "From bar"), toIn = mk("to", "To bar");
       var dash = document.createElement("span"); dash.textContent = "to";
       bw.appendChild(fromIn); bw.appendChild(dash); bw.appendChild(toIn);
+      setUnit(e.unit);
       var prev = prevMark(e);
       if (prev && (prev.from || prev.to)) {
         var same = document.createElement("button");
-        same.type = "button"; same.className = "same"; same.textContent = "Same bars";
-        same.setAttribute("aria-label", "Same bars as before: " + bars(prev));
+        same.type = "button"; same.className = "same"; same.textContent = unitOf(prev) === "p" ? "Same page" : "Same bars";
+        same.setAttribute("aria-label", "Same as before: " + bars(prev));
         same.addEventListener("click", function () {
-          e.from = prev.from || ""; e.to = prev.to || "";
+          e.from = prev.from || ""; e.to = prev.to || ""; setUnit(prev.unit);
           fromIn.value = e.from; toIn.value = e.to; changed();
         });
         bw.appendChild(same);
@@ -686,13 +731,35 @@
     return new URL("index.html", location.href).href.split("#")[0] + "#notes=" + encodeURIComponent(lines);
   }
 
+  // Asks for a new piece name in our own dialog (prompt() can't turn autocorrect off).
+  var pieceDlg = $("pieceDlg"), pieceName = $("pieceName"), pieceCb = null;
+  function askPiece(cb) {
+    if (!pieceDlg.showModal) { cb((prompt("Name of the piece:") || "").trim()); return; }
+    pieceCb = cb; pieceName.value = ""; pieceDlg.returnValue = "";
+    pieceDlg.showModal(); pieceName.focus();
+  }
+  pieceDlg.addEventListener("close", function () {
+    var cb = pieceCb; pieceCb = null;
+    if (cb) cb(pieceDlg.returnValue === "ok" ? pieceName.value.trim() : "");
+  });
+  // Enter in the box adds the piece.
+  pieceName.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { ev.preventDefault(); pieceDlg.close("ok"); }
+  });
+
   // ---- actions ----
   function mark() {
     var t = Date.now(); // capture first, before anything else
     if (state.entries.some(function (x) { return x.t === t; })) t++;
     var last = null;
     sorted().forEach(function (x) { if (x.kind !== "start" && !x.free) last = x; });
-    state.entries.push({ t: t, kind: "mark", piece: last ? last.piece || "" : "", from: "", to: "", note: "" });
+    var entry = { t: t, kind: "mark", piece: last ? last.piece || "" : "", from: "", to: "", note: "" };
+    if (last && last.unit === "p") entry.unit = "p"; // keep using page numbers once chosen
+    // Same kind as the mark just before: "Just a note" follows a note, "Piece & bars" follows a passage.
+    var prevAny = null;
+    sorted().forEach(function (x) { if (x.kind !== "start") prevAny = x; });
+    if (prevAny && prevAny.free) entry.free = true;
+    state.entries.push(entry);
     openT = t;
     save();
     renderAll("new");
